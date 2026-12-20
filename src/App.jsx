@@ -3,8 +3,12 @@ import {Link,NavLink,Navigate,Route,Routes,useLocation,useNavigate,useParams,use
 import {AREAS,LISTINGS} from "./data.js";
 import {ClientReviews,CommonQuestions,WhyHouselets} from "./HomeSections.jsx";
 
-const HOOK=import.meta.env.VITE_WEBHOOK_URL||"";
+const WEBHOOK_URL=import.meta.env.VITE_WEBHOOK_URL||"";
+const WEBHOOK_SECRET=import.meta.env.VITE_WEBHOOK_SECRET||"";
 const SHEET=import.meta.env.VITE_SHEET_CSV_URL||"";
+const MAKE_COOLDOWN_KEY="hl-make-last-success";
+const MAKE_COOLDOWN_MS=30_000;
+let lastMakeSuccessAt=0;
 const kes=n=>"KES "+Number(n||0).toLocaleString("en-KE");
 const HERO_PHOTOS=[
   {src:"/images/hero/hero-bedsitter.jpg",alt:"Bedsitter with a bed, kitchenette and window",kind:"listing"},
@@ -13,6 +17,78 @@ const HERO_PHOTOS=[
   {src:"/images/hero/hero-cottage.jpg",alt:"Cottage exterior with warm lights at dusk",tag:"HOUSES & COTTAGES",title:"Find a place to call home",note:"Browse rooms, apartments and houses with clear details."},
 ];
 const useLS=(k,d)=>{const [v,s]=useState(()=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}});useEffect(()=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}},[v,k]);return [v,s]};
+const stripHtml=value=>String(value??"").replace(/<[^>]*>/g,"").trim();
+function formatKenyanPhone(value){
+  let digits=stripHtml(value).replace(/\D/g,"");
+  if(digits.startsWith("254"))digits=`0${digits.slice(3)}`;
+  if(!/^0[17]\d{8}$/.test(digits))return "";
+  return `${digits.slice(0,4)} ${digits.slice(4,7)} ${digits.slice(7)}`;
+}
+async function sendToMake(type,data){
+  if(type!=="viewing_request"&&type!=="listing_report")return {ok:false,error:"Unsupported request type."};
+  if(!WEBHOOK_URL)return {ok:false,error:"Demo mode: nothing was sent."};
+  if(!WEBHOOK_SECRET)return {ok:false,error:"Webhook secret is not configured. Nothing was sent."};
+  if(stripHtml(data.honeypot))return {ok:false,error:"Submission blocked by the spam check."};
+
+  const name=stripHtml(data.name);
+  const phone=formatKenyanPhone(data.phone);
+  const message=stripHtml(data.message);
+  const listingTitle=stripHtml(data.listingTitle);
+  const area=stripHtml(data.area);
+  const rent=Number(data.rent);
+  if(!name)return {ok:false,error:"Enter your name."};
+  if(!phone)return {ok:false,error:"Enter a valid Kenyan mobile number, e.g. 0712 345 678."};
+  if(message.length>500)return {ok:false,error:"Keep your message to 500 characters or fewer."};
+  if(!stripHtml(data.listingId)||!listingTitle||!area||!Number.isFinite(rent)||rent<0){
+    return {ok:false,error:"Listing details are incomplete. Please reload the listing and try again."};
+  }
+
+  const now=Date.now();
+  let storedLastSubmit=0;
+  try{storedLastSubmit=Number(localStorage.getItem(MAKE_COOLDOWN_KEY))||0}
+  catch(storageError){console.warn("Could not read the Make submission cooldown from storage.",storageError)}
+  const lastSubmit=Math.max(lastMakeSuccessAt,storedLastSubmit);
+  const wait=MAKE_COOLDOWN_MS-(now-lastSubmit);
+  if(wait>0)return {ok:false,error:`Please wait ${Math.ceil(wait/1000)} seconds before sending another request.`};
+
+  const payload={
+    type,
+    listingId:stripHtml(data.listingId),
+    listingTitle,
+    area,
+    rent,
+    name,
+    phone,
+    preferredDate:stripHtml(data.preferredDate),
+    preferredTime:stripHtml(data.preferredTime),
+    message,
+    submittedAt:new Date(now).toISOString(),
+    pageUrl:window.location.href,
+    secret:WEBHOOK_SECRET,
+  };
+  const controller=new AbortController();
+  const timeout=window.setTimeout(()=>controller.abort(),10_000);
+  try{
+    const response=await fetch(WEBHOOK_URL,{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(payload),
+      signal:controller.signal,
+    });
+    if(response.status!==200)return {ok:false,error:`Make returned HTTP ${response.status}. Your details are still here; please try again.`};
+    lastMakeSuccessAt=Date.now();
+    try{localStorage.setItem(MAKE_COOLDOWN_KEY,String(lastMakeSuccessAt))}
+    catch(storageError){console.warn("Could not persist the Make submission cooldown.",storageError)}
+    return {ok:true};
+  }catch(requestError){
+    console.error("Make webhook request failed.",requestError);
+    return {ok:false,error:requestError.name==="AbortError"
+      ?"The request timed out after 10 seconds. Your details are still here; please try again."
+      :"Could not reach Make. Check your connection and try again."};
+  }finally{
+    window.clearTimeout(timeout);
+  }
+}
 const localRoomPhoto=path=>{
   const normalized=path.trim().replace(/^\/rooms\//,"/images/rooms/");
   return /^\/images\/rooms\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(normalized)?normalized:"";
@@ -158,7 +234,7 @@ export default function App(){
     setAuthIntent({action,title});
   };
   const toggle=id=>requireProfile(()=>{const on=saved.includes(id);setSaved(on?saved.filter(v=>v!==id):[...saved,id]);toast(on?"Removed from saved":"Saved for later")},"Save this room");
-  async function send(d,trap,ok){if(trap){toast(ok);return true}if(!HOOK){toast("Demo mode: request received on this device");return true}try{await fetch(HOOK,{method:"POST",mode:"no-cors",body:new URLSearchParams(d)});toast(ok);return true}catch{toast("Could not send. Check your connection.");return false}}
+  async function send(d,trap,ok){if(trap)return false;if(!WEBHOOK_URL){toast("Demo mode: nothing was sent.");return false}try{await fetch(WEBHOOK_URL,{method:"POST",mode:"no-cors",body:new URLSearchParams(d)});toast(ok);return true}catch{toast("Could not send. Check your connection.");return false}}
   const cardP={saved,toggle};
   const tabs=[["/","⌂","Home"],["/explore","⌕","Explore"],["/saved","♡","Saved"],["/post","＋","Post"],["/me","◉","Me"]];
   const switchTheme=()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";setTheme(next);try{localStorage.setItem("hl-theme",next)}catch{}};
@@ -198,7 +274,7 @@ export default function App(){
           <Route path="/" element={<Home L={L} reqs={reqs} setReqs={setReqs} send={send} cardP={cardP} requireProfile={requireProfile} navigate={navigate}/>}/>
           <Route path="/explore" element={<Explore L={L} cardP={cardP}/>}/>
           <Route path="/rooms/:slug" element={<AreaPage L={L} cardP={cardP}/>}/>
-          <Route path="/room/:id" element={<Detail L={L} user={user} reqs={reqs} setReqs={setReqs} send={send} toast={toast} requireProfile={requireProfile}/>}/>
+          <Route path="/room/:id" element={<Detail L={L} user={user} reqs={reqs} setReqs={setReqs} sendToMake={sendToMake} toast={toast} requireProfile={requireProfile}/>}/>
           <Route path="/saved" element={user?<><PageTitle eyebrow="Your shortlist" title="Saved rooms"/><div className="grid">{L.filter(x=>saved.includes(x.id)).map(x=><Card key={x.id} x={x} {...cardP}/>)}</div>{!saved.length&&<div className="empty">No saved rooms yet. Browse rooms and tap the heart to save one.</div>}</>:<Navigate to="/me" replace/>}/>
           <Route path="/post" element={<Post send={send} toast={toast}/>}/>
           <Route path="/landlords" element={<Landlords/>}/>
@@ -352,20 +428,51 @@ function AreaPage({L,cardP}){
   </>
 }
 
-function Detail({L,user,reqs,setReqs,send,toast,requireProfile}){
+function Detail({L,user,reqs,setReqs,sendToMake,toast,requireProfile}){
   const {id}=useParams();
   const x=L.find(y=>y.id===Number(id));
-  const [viewingOpen,setViewingOpen]=useState(false),[requester,setRequester]=useState(user),[date,setDate]=useState(""),[h,setH]=useState("");
+  const [viewingOpen,setViewingOpen]=useState(false),[requester,setRequester]=useState(user);
+  const [date,setDate]=useState(""),[time,setTime]=useState(""),[message,setMessage]=useState("");
+  const [honeypot,setHoneypot]=useState(""),[requestError,setRequestError]=useState(""),[viewingSubmitting,setViewingSubmitting]=useState(false);
+  const [reportOpen,setReportOpen]=useState(false),[reportForm,setReportForm]=useState({name:user?.n||"",phone:user?.p||"",message:"",honeypot:""});
+  const [reportError,setReportError]=useState(""),[reportSubmitting,setReportSubmitting]=useState(false);
   const [photoIndex,setPhotoIndex]=useState(0);
   if(!x)return <div className="empty">This listing is no longer available.</div>;
   const photos=x.images?.length?x.images:x.img?[x.img]:[];
   const share=async()=>{if(navigator.share){try{await navigator.share({title:x.n,text:`${x.n} in ${x.a} – ${kes(x.p)} per month`,url:location.href})}catch{}}else{try{await navigator.clipboard.writeText(location.href);toast("Listing link copied")}catch{toast("Copy the address from your browser")}}};
   const book=async()=>{
-    if(await send({type:"viewing_request",listing:`${x.n}, ${x.a}, ${kes(x.p)}`,name:requester.n,phone:requester.p,date:date||"any date",listing_id:x.id},h,"Viewing request sent.")){
-      setReqs([...reqs,{l:x.n,d:date||"Any viewing date",s:"Sent"}]);setViewingOpen(false);
-    }
+    setRequestError("");
+    setViewingSubmitting(true);
+    const result=await sendToMake("viewing_request",{
+      listingId:x.id,listingTitle:x.n,area:x.a,rent:x.p,
+      name:requester?.n,phone:requester?.p,preferredDate:date,preferredTime:time,
+      message,honeypot,
+    });
+    setViewingSubmitting(false);
+    if(!result.ok){setRequestError(result.error);return}
+    const when=[date,time].filter(Boolean).join(" ")||"To be arranged";
+    setReqs([...reqs,{l:x.n,d:when,s:"Sent"}]);
+    setViewingOpen(false);
+    toast("Viewing request sent.");
   };
-  const report=()=>send({type:"report",listing:`${x.n}, ${x.a}`,listing_id:x.id},"","Report sent. Thank you.");
+  const openReport=()=>{
+    setReportForm({name:user?.n||"",phone:user?.p||"",message:"",honeypot:""});
+    setReportError("");
+    setReportOpen(true);
+  };
+  const report=async()=>{
+    setReportError("");
+    setReportSubmitting(true);
+    const result=await sendToMake("listing_report",{
+      listingId:x.id,listingTitle:x.n,area:x.a,rent:x.p,
+      name:reportForm.name,phone:reportForm.phone,preferredDate:"",preferredTime:"",
+      message:reportForm.message,honeypot:reportForm.honeypot,
+    });
+    setReportSubmitting(false);
+    if(!result.ok){setReportError(result.error);return}
+    setReportOpen(false);
+    toast("Report sent. Thank you.");
+  };
   return <>
     <Link className="back" to="/explore">← Back to explore</Link>
     <article className="detail-card">
@@ -391,13 +498,26 @@ function Detail({L,user,reqs,setReqs,send,toast,requireProfile}){
         </section>
         <section className="safety"><h2>Before you pay</h2><ul><li>View the room in person</li><li>Confirm the rent, deposit and utility terms</li><li>Verify ownership or agent authority</li><li>Pay only through a documented arrangement</li><li>Keep a receipt</li></ul></section>
         <section className="viewing-form"><h2>Interested in this room?</h2><p>Request a viewing and we’ll follow up on your preferred date.</p><button className="btn" onClick={()=>requireProfile(profile=>{setRequester(profile);setViewingOpen(true)},"Request a viewing")}>Request viewing</button></section>
-        <div className="detail-actions"><button className="btn alt" onClick={share}>Share listing</button><button className="btn alt" onClick={report}>Report listing</button></div>
+        <div className="detail-actions"><button className="btn alt" onClick={share}>Share listing</button><button className="btn alt" onClick={openReport}>Report listing</button></div>
       </div>
     </article>
     {viewingOpen&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setViewingOpen(false)}}><section className="intent-modal" role="dialog" aria-modal="true" aria-labelledby="viewing-title">
       <button className="modal-close" aria-label="Close" onClick={()=>setViewingOpen(false)}>×</button><span className="eyebrow">Viewing request</span><h2 id="viewing-title">{x.n}</h2><p className="modal-copy">We’ll contact {requester?.n} at {requester?.p} to arrange a visit.</p>
-      <Field label="Preferred viewing date" type="date" value={date} onChange={e=>setDate(e.target.value)}/><Honey value={h} onChange={e=>setH(e.target.value)}/>
-      <button className="btn" onClick={book}>Send viewing request</button>
+      <Field label="Preferred viewing date" type="date" value={date} onChange={e=>setDate(e.target.value)}/>
+      <Field label="Preferred viewing time" type="time" value={time} onChange={e=>setTime(e.target.value)}/>
+      <label>Message (optional)<textarea className="in form-message" rows="3" maxLength={500} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Add any details for the landlord or caretaker."/></label>
+      <Honey value={honeypot} onChange={e=>setHoneypot(e.target.value)}/>
+      {requestError&&<p className="make-form-error" role="alert">{requestError}</p>}
+      <button className="btn" onClick={book} disabled={viewingSubmitting}>{viewingSubmitting?"Sending…":"Send viewing request"}</button>
+    </section></div>}
+    {reportOpen&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setReportOpen(false)}}><section className="intent-modal" role="dialog" aria-modal="true" aria-labelledby="report-title">
+      <button className="modal-close" aria-label="Close" onClick={()=>setReportOpen(false)}>×</button><span className="eyebrow">Listing report</span><h2 id="report-title">{x.n}</h2><p className="modal-copy">Tell us what concerns you about this listing.</p>
+      <Field label="Your name" autoComplete="name" maxLength={80} value={reportForm.name} onChange={e=>setReportForm({...reportForm,name:e.target.value})}/>
+      <Field label="Phone number" type="tel" autoComplete="tel" maxLength={20} placeholder="07XX XXX XXX" value={reportForm.phone} onChange={e=>setReportForm({...reportForm,phone:e.target.value})}/>
+      <label>Report details (optional)<textarea className="in form-message" rows="4" maxLength={500} value={reportForm.message} onChange={e=>setReportForm({...reportForm,message:e.target.value})} placeholder="Describe the issue (up to 500 characters)."/></label>
+      <Honey value={reportForm.honeypot} onChange={e=>setReportForm({...reportForm,honeypot:e.target.value})}/>
+      {reportError&&<p className="make-form-error" role="alert">{reportError}</p>}
+      <button className="btn" onClick={report} disabled={reportSubmitting}>{reportSubmitting?"Sending…":"Send report"}</button>
     </section></div>}
   </>
 }
@@ -405,10 +525,11 @@ function Detail({L,user,reqs,setReqs,send,toast,requireProfile}){
 function Post({send,toast}){
   const [f,setF]=useState({t:"",a:"",r:"",p:"",d:"",h:""});
   const u=k=>e=>setF({...f,[k]:e.target.value});
-  const submit=()=>{
+  const submit=async()=>{
     if(!f.t.trim()||!f.a.trim()||!f.r||!f.p.trim()){toast("Fill title, area, rent and phone");return}
-    send({type:"new_room",title:f.t,area:f.a,rent:f.r,phone:f.p,details:f.d},f.h,"Sent for verification.");
-    setF({t:"",a:"",r:"",p:"",d:"",h:""});
+    if(await send({type:"new_room",title:f.t,area:f.a,rent:f.r,phone:f.p,details:f.d},f.h,"Sent for verification.")){
+      setF({t:"",a:"",r:"",p:"",d:"",h:""});
+    }
   };
   return <>
     <PageTitle eyebrow="For landlords" title="Post a room" copy="Send the room details for verification before publishing."/>

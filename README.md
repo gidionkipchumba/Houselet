@@ -2,9 +2,52 @@
 npm install && npm run dev      # local at http://localhost:5173
 npm run build                   # output in dist/
 Cloudflare Pages: build command `npm run build`, output directory `dist`.
-Set VITE_WEBHOOK_URL (Make webhook), VITE_SHEET_CSV_URL (published Google Sheet CSV), and VITE_REVIEW_WEBHOOK_URL (review submissions) in Pages > Settings > Environment variables, or copy .env.example to .env locally.
+Set `VITE_WEBHOOK_URL` (Make webhook), `VITE_WEBHOOK_SECRET`, `VITE_SHEET_CSV_URL` (published Google Sheet CSV), and `VITE_REVIEW_WEBHOOK_URL` (review submissions) in Pages > Settings > Environment variables, or copy `.env.example` to `.env` locally.
 Accounts here are a device-only demo. Replace with Supabase auth for real login.
 PWA: manifest and service worker are in public/. Replace the sample Kisii listings in src/data.js or use the Google Sheet.
+
+## Make.com viewing requests and listing reports
+
+The room page sends `viewing_request` and `listing_report` events to the URL in `VITE_WEBHOOK_URL`. Both forms validate the name and Kenyan phone number, strip HTML from text, limit messages to 500 characters, include a honeypot, and block successful repeat submissions for 30 seconds. A missing URL or secret is demo/configuration mode: nothing is sent or saved as a sent viewing request.
+
+### Create the Make scenario
+
+1. In Make, create a scenario and add **Webhooks > Custom webhook**. Create a webhook, copy its URL, and use **Run once** while sending a test event so Make can detect the fields.
+2. Add a filter between the webhook and the next module. Require `secret` **Equal to** your chosen secret value. Requests that do not match stop here. Do not put that value in a public document or expose it in Telegram.
+3. Add a **Router** after the filter.
+4. On route one, add **Google Sheets > Add a row**, select the spreadsheet and worksheet, and map the fields below.
+5. On route two, add **Telegram Bot > Send a text message** and select your bot/chat. Map the event fields into the message.
+6. Turn the scenario on. The router sends each accepted request to both routes.
+
+Use these Google Sheet column headings in row 1, in this order:
+
+```text
+type, listingId, listingTitle, area, rent, name, phone, preferredDate, preferredTime, message, submittedAt, pageUrl
+```
+
+Map `secret` only to the filter; do not store it in the sheet or include it in Telegram.
+
+Telegram message template:
+
+```text
+New {{type}}: {{listingTitle}} ({{area}}) from {{name}}, {{phone}}. Rent: KES {{rent}}. Preferred: {{preferredDate}} {{preferredTime}}. Message: {{message}}
+```
+
+### Test the webhook
+
+In PowerShell, replace the URL and secret placeholders with your Make values:
+
+```powershell
+curl.exe --request POST "https://hook.example.make.com/your-webhook-id" `
+  --header "Content-Type: application/json" `
+  --data-raw '{"type":"viewing_request","listingId":"room-123","listingTitle":"Example bedsitter","area":"Mwembe","rent":6500,"name":"Test Student","phone":"0712 345 678","preferredDate":"2026-12-22","preferredTime":"14:00","message":"Test request","submittedAt":"2026-12-20T10:00:00.000Z","pageUrl":"https://houselets.example/room/123","secret":"replace-with-your-secret"}'
+```
+
+### Configure Cloudflare Pages
+
+In **Workers & Pages > your Pages project > Settings > Environment variables**, add `VITE_WEBHOOK_URL` and `VITE_WEBHOOK_SECRET` for the environments you use (Production and Preview). Save the settings and redeploy; Vite embeds `VITE_` variables at build time.
+
+**Security note:** Anything with a `VITE_` prefix is included in frontend code and can be seen by visitors. The Make filter is a basic check, not a way to keep this secret from users. Limit abuse with Make scenario controls/rate limits and monitoring. For stronger protection, move webhook calls behind a Cloudflare Pages Function or another server-side endpoint that keeps the secret off the client and applies rate limiting.
 
 ## Supabase migration plan
 
