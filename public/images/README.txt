@@ -9,6 +9,7 @@ The homepage cycles through these optimized hero photos:
   hero/hero-bedroom.jpg
   hero/hero-cottage.jpg
   hero/quick-request-support.jpg
+  hero/home-keys.jpg
 
 PWA icons:
   icon-192.png

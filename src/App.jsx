@@ -76,13 +76,13 @@ function HeroPreview({listing}){
   },[]);
   const photo=HERO_PHOTOS[activePhoto];
   const isListingPhoto=photo.kind==="listing";
-  const badge=isListingPhoto?(listing.v?`Verified ${listing.v}`:listing.example?"Example":"Not verified"):"Example";
+  const badge=isListingPhoto&&listing.v?`Verified ${listing.v}`:"";
   const propertyType=listing.n.toLowerCase().includes("bedsitter")?"BEDSITTER":"STUDENT ROOM";
   return <article className="hero-preview">
     <div className="hero-preview-image">
       {imageAvailable&&<img key={photo.src} className="hero-preview-photo" src={photo.src} alt={photo.alt} fetchpriority="high" decoding="async" onError={()=>setImageAvailable(false)}/>}
       {!imageAvailable&&<div className="hero-photo-fallback"><span>Room photo</span></div>}
-      <span className={"hero-preview-badge "+(isListingPhoto&&listing.v?"verified":"example")}>{badge}</span>
+      {badge&&<span className="hero-preview-badge verified">{badge}</span>}
     </div>
     <div className="hero-preview-details" key={photo.src}>
       <span className="hero-preview-tag">{isListingPhoto?`${propertyType} · ${listing.a.toUpperCase()}`:photo.tag}</span>
@@ -263,6 +263,14 @@ function Home({L,reqs,setReqs,send,cardP,requireProfile,navigate}){
           <label>Monthly budget<select value={budget} onChange={e=>setBudget(e.target.value)}><option value="">Any budget</option><option value="5000">Up to KES 5,000</option><option value="8000">Up to KES 8,000</option><option value="12000">Up to KES 12,000</option></select></label>
           <button onClick={searchRooms}>Search homes <span>→</span></button>
         </div>
+        <aside className="unlock-promo" aria-labelledby="unlock-promo-title">
+          <img className="unlock-promo-image" src="/images/hero/home-keys.jpg" alt="A renter smiling with her new home keys" loading="lazy" decoding="async"/>
+          <div className="unlock-promo-copy">
+            <span>YOUR NEXT HOME STARTS HERE</span>
+            <h2 id="unlock-promo-title">Unlock your home today with us</h2>
+            <p>Browse rooms and homes with clear prices and honest listing details.</p>
+          </div>
+        </aside>
         <aside className="quick-request-promo" aria-labelledby="quick-request-title">
           <img className="quick-request-image" src="/images/hero/quick-request-support.jpg" alt="Renters reviewing their housing options together" loading="lazy" decoding="async"/>
           <div className="quick-request-copy">
