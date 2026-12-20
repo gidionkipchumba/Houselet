@@ -25,7 +25,7 @@ function formatKenyanPhone(value){
   return `${digits.slice(0,4)} ${digits.slice(4,7)} ${digits.slice(7)}`;
 }
 async function sendToMake(type,data){
-  if(type!=="viewing_request"&&type!=="listing_report")return {ok:false,error:"Unsupported request type."};
+  if(!["viewing_request","listing_report","quick_request","new_room"].includes(type))return {ok:false,error:"Unsupported request type."};
   if(!WEBHOOK_URL)return {ok:false,error:"Demo mode: nothing was sent."};
   if(!WEBHOOK_SECRET)return {ok:false,error:"Webhook secret is not configured. Nothing was sent."};
   if(stripHtml(data.honeypot))return {ok:false,error:"Submission blocked by the spam check."};
@@ -39,8 +39,11 @@ async function sendToMake(type,data){
   if(!name)return {ok:false,error:"Enter your name."};
   if(!phone)return {ok:false,error:"Enter a valid Kenyan mobile number, e.g. 0712 345 678."};
   if(message.length>500)return {ok:false,error:"Keep your message to 500 characters or fewer."};
-  if(!stripHtml(data.listingId)||!listingTitle||!area||!Number.isFinite(rent)||rent<0){
+  if((type==="viewing_request"||type==="listing_report")&&(!stripHtml(data.listingId)||!listingTitle||!area||!Number.isFinite(rent)||rent<0)){
     return {ok:false,error:"Listing details are incomplete. Please reload the listing and try again."};
+  }
+  if(type==="new_room"&&(!listingTitle||!area||!Number.isFinite(rent)||rent<=0)){
+    return {ok:false,error:"Fill in the room title, area and monthly rent."};
   }
 
   const now=Date.now();
@@ -56,7 +59,8 @@ async function sendToMake(type,data){
     listingId:stripHtml(data.listingId),
     listingTitle,
     area,
-    rent,
+    rent:Number.isFinite(rent)?rent:null,
+    budget:stripHtml(data.budget).slice(0,20),
     name,
     phone,
     preferredDate:stripHtml(data.preferredDate),
@@ -234,7 +238,7 @@ export default function App(){
     setAuthIntent({action,title});
   };
   const toggle=id=>requireProfile(()=>{const on=saved.includes(id);setSaved(on?saved.filter(v=>v!==id):[...saved,id]);toast(on?"Removed from saved":"Saved for later")},"Save this room");
-  async function send(d,trap,ok){if(trap)return false;if(!WEBHOOK_URL){toast("Demo mode: nothing was sent.");return false}try{await fetch(WEBHOOK_URL,{method:"POST",mode:"no-cors",body:new URLSearchParams(d)});toast(ok);return true}catch{toast("Could not send. Check your connection.");return false}}
+  async function submitForm(type,data,ok){const result=await sendToMake(type,data);toast(result.ok?ok:result.error);return result.ok}
   const cardP={saved,toggle};
   const tabs=[["/","⌂","Home"],["/explore","⌕","Explore"],["/saved","♡","Saved"],["/post","＋","Post"],["/me","◉","Me"]];
   const switchTheme=()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";setTheme(next);try{localStorage.setItem("hl-theme",next)}catch{}};
@@ -271,12 +275,12 @@ export default function App(){
       </header>
       <main>
         <Routes>
-          <Route path="/" element={<Home L={L} reqs={reqs} setReqs={setReqs} send={send} cardP={cardP} requireProfile={requireProfile} navigate={navigate}/>}/>
+          <Route path="/" element={<Home L={L} reqs={reqs} setReqs={setReqs} submitForm={submitForm} cardP={cardP} requireProfile={requireProfile} navigate={navigate}/>}/>
           <Route path="/explore" element={<Explore L={L} cardP={cardP}/>}/>
           <Route path="/rooms/:slug" element={<AreaPage L={L} cardP={cardP}/>}/>
           <Route path="/room/:id" element={<Detail L={L} user={user} reqs={reqs} setReqs={setReqs} sendToMake={sendToMake} toast={toast} requireProfile={requireProfile}/>}/>
           <Route path="/saved" element={user?<><PageTitle eyebrow="Your shortlist" title="Saved rooms"/><div className="grid">{L.filter(x=>saved.includes(x.id)).map(x=><Card key={x.id} x={x} {...cardP}/>)}</div>{!saved.length&&<div className="empty">No saved rooms yet. Browse rooms and tap the heart to save one.</div>}</>:<Navigate to="/me" replace/>}/>
-          <Route path="/post" element={<Post send={send} toast={toast}/>}/>
+          <Route path="/post" element={<Post submitForm={submitForm} toast={toast}/>}/>
           <Route path="/landlords" element={<Landlords/>}/>
           <Route path="/about" element={<AboutPage/>}/>
           <Route path="/safety" element={<SafetyPage/>}/>
@@ -308,14 +312,14 @@ export default function App(){
   </>
 }
 
-function Home({L,reqs,setReqs,send,cardP,requireProfile,navigate}){
+function Home({L,reqs,setReqs,submitForm,cardP,requireProfile,navigate}){
   const [area,setArea]=useState("");
   const [budget,setBudget]=useState("");
   const [quickOpen,setQuickOpen]=useState(false);
   const [quickUser,setQuickUser]=useState(null);
   const [quickForm,setQuickForm]=useState({a:"",b:"",h:""});
   const submitQuick=async()=>{
-    if(await send({type:"quick_request",name:quickUser.n,phone:quickUser.p,area:quickForm.a,budget:quickForm.b},quickForm.h,"Request sent. We will call you.")){
+    if(await submitForm("quick_request",{name:quickUser.n,phone:quickUser.p,area:quickForm.a,budget:quickForm.b,honeypot:quickForm.h},"Request sent. We will call you.")){
       setReqs([...reqs,{l:"Quick request"+(quickForm.a?": "+quickForm.a:""),d:"Budget "+(quickForm.b||"any"),s:"Sent"}]);
       setQuickOpen(false);setQuickForm({a:"",b:"",h:""});
     }
@@ -522,13 +526,13 @@ function Detail({L,user,reqs,setReqs,sendToMake,toast,requireProfile}){
   </>
 }
 
-function Post({send,toast}){
-  const [f,setF]=useState({t:"",a:"",r:"",p:"",d:"",h:""});
+function Post({submitForm,toast}){
+  const [f,setF]=useState({n:"",t:"",a:"",r:"",p:"",d:"",h:""});
   const u=k=>e=>setF({...f,[k]:e.target.value});
   const submit=async()=>{
     if(!f.t.trim()||!f.a.trim()||!f.r||!f.p.trim()){toast("Fill title, area, rent and phone");return}
-    if(await send({type:"new_room",title:f.t,area:f.a,rent:f.r,phone:f.p,details:f.d},f.h,"Sent for verification.")){
-      setF({t:"",a:"",r:"",p:"",d:"",h:""});
+    if(await submitForm("new_room",{listingTitle:f.t,area:f.a,rent:f.r,name:f.n,phone:f.p,message:f.d,honeypot:f.h},"Sent for verification.")){
+      setF({n:"",t:"",a:"",r:"",p:"",d:"",h:""});
     }
   };
   return <>
@@ -536,6 +540,7 @@ function Post({send,toast}){
     <div className="panel"><Field label="Room title" value={f.t} onChange={u("t")} placeholder="e.g. Self-contained bedsitter"/>
       <Field label="Area" value={f.a} onChange={u("a")} placeholder="e.g. Mwembe"/>
       <Field label="Monthly rent (KES)" type="number" value={f.r} onChange={u("r")}/>
+      <Field label="Your name" autoComplete="name" value={f.n} onChange={u("n")}/>
       <Field label="Your phone number" type="tel" value={f.p} onChange={u("p")}/>
       <Field label="Details" value={f.d} onChange={u("d")} placeholder="Deposit, water, power and landmark"/>
       <Honey value={f.h} onChange={u("h")}/><button className="btn" onClick={submit}>Send for review</button>
