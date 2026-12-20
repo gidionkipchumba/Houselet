@@ -17,6 +17,11 @@ const HERO_PHOTOS=[
   {src:"/images/hero/hero-cottage.jpg",alt:"Cottage exterior with warm lights at dusk",tag:"HOUSES & COTTAGES",title:"Find a place to call home",note:"Browse rooms, apartments and houses with clear details."},
 ];
 const useLS=(k,d)=>{const [v,s]=useState(()=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}});useEffect(()=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}},[v,k]);return [v,s]};
+const APPLY_KEY="hl-applications";
+const makeTicket=()=>{const a="ABCDEFGHJKMNPQRSTUVWXYZ23456789",b=crypto.getRandomValues(new Uint8Array(6));return "HL-"+Array.from(b,v=>a[v%a.length]).join("")};
+const readApplied=()=>{try{return JSON.parse(localStorage.getItem(APPLY_KEY))||{}}catch{return {}}};
+const saveApplied=(phone,ticket)=>{try{const m=readApplied();m[phone]=ticket;localStorage.setItem(APPLY_KEY,JSON.stringify(m))}catch{}};
+const isEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
 const stripHtml=value=>String(value??"").replace(/<[^>]*>/g,"").trim();
 function formatKenyanPhone(value){
   let digits=stripHtml(value).replace(/\D/g,"");
@@ -36,8 +41,14 @@ async function sendToMake(type,data){
   const listingTitle=stripHtml(data.listingTitle);
   const area=stripHtml(data.area);
   const rent=Number(data.rent);
-  if(!name)return {ok:false,error:"Enter your name."};
+  if(name.split(" ").filter(Boolean).length<2)return {ok:false,error:"Enter your first and second name."};
   if(!phone)return {ok:false,error:"Enter a valid Kenyan mobile number, e.g. 0712 345 678."};
+  const email=stripHtml(data.email).toLowerCase();
+  const budget=Number(String(data.budget??"").replace(/[,\s]/g,""));
+  const isApplication=type==="viewing_request"||type==="quick_request";
+  if(isApplication&&!isEmail(email))return {ok:false,error:"Enter a valid email address. We send your ticket number there."};
+  if(isApplication&&!(budget>0))return {ok:false,error:"Enter your monthly budget in KES."};
+  if(type==="quick_request"&&!area)return {ok:false,error:"Enter the area you prefer."};
   if(message.length>500)return {ok:false,error:"Keep your message to 500 characters or fewer."};
   if((type==="viewing_request"||type==="listing_report")&&(!stripHtml(data.listingId)||!listingTitle||!area||!Number.isFinite(rent)||rent<0)){
     return {ok:false,error:"Listing details are incomplete. Please reload the listing and try again."};
@@ -46,6 +57,9 @@ async function sendToMake(type,data){
     return {ok:false,error:"Fill in the room title, area and monthly rent."};
   }
 
+  const phoneKey=phone.replace(/\D/g,"");
+  if(isApplication){const known=readApplied()[phoneKey];if(known)return {ok:true,duplicate:true,ticket:known};}
+  const ticket=isApplication?makeTicket():"";
   const now=Date.now();
   let storedLastSubmit=0;
   try{storedLastSubmit=Number(localStorage.getItem(MAKE_COOLDOWN_KEY))||0}
@@ -60,7 +74,9 @@ async function sendToMake(type,data){
     listingTitle,
     area,
     rent:Number.isFinite(rent)?rent:null,
-    budget:stripHtml(data.budget).slice(0,20),
+    budget:isApplication?budget:stripHtml(data.budget).slice(0,20),
+    email,
+    ticket,
     name,
     phone,
     preferredDate:stripHtml(data.preferredDate),
@@ -80,10 +96,13 @@ async function sendToMake(type,data){
       signal:controller.signal,
     });
     if(response.status!==200)return {ok:false,error:`Make returned HTTP ${response.status}. Your details are still here; please try again.`};
+    let reply=null;try{reply=await response.json()}catch{}
     lastMakeSuccessAt=Date.now();
     try{localStorage.setItem(MAKE_COOLDOWN_KEY,String(lastMakeSuccessAt))}
     catch(storageError){console.warn("Could not persist the Make submission cooldown.",storageError)}
-    return {ok:true};
+    const finalTicket=isApplication?stripHtml(reply?.ticket||ticket).slice(0,20):"";
+    if(isApplication)saveApplied(phoneKey,finalTicket);
+    return {ok:true,duplicate:isApplication&&reply?.status==="duplicate",ticket:finalTicket};
   }catch(requestError){
     console.error("Make webhook request failed.",requestError);
     return {ok:false,error:requestError.name==="AbortError"
@@ -238,7 +257,8 @@ export default function App(){
     setAuthIntent({action,title});
   };
   const toggle=id=>requireProfile(()=>{const on=saved.includes(id);setSaved(on?saved.filter(v=>v!==id):[...saved,id]);toast(on?"Removed from saved":"Saved for later")},"Save this room");
-  async function submitForm(type,data,ok){const result=await sendToMake(type,data);toast(result.ok?ok:result.error);return result.ok}
+  const [ticket,setTicket]=useState(null);
+  async function submitForm(type,data,ok){const result=await sendToMake(type,data);if(!result.ok){toast(result.error);return false}if(result.ticket)setTicket({id:result.ticket,duplicate:result.duplicate});else toast(ok);return true}
   const cardP={saved,toggle};
   const tabs=[["/","⌂","Home"],["/explore","⌕","Explore"],["/saved","♡","Saved"],["/post","＋","Post"],["/me","◉","Me"]];
   const switchTheme=()=>{const next=document.documentElement.dataset.theme==="dark"?"light":"dark";setTheme(next);try{localStorage.setItem("hl-theme",next)}catch{}};
@@ -278,7 +298,7 @@ export default function App(){
           <Route path="/" element={<Home L={L} reqs={reqs} setReqs={setReqs} submitForm={submitForm} cardP={cardP} requireProfile={requireProfile} navigate={navigate}/>}/>
           <Route path="/explore" element={<Explore L={L} cardP={cardP}/>}/>
           <Route path="/rooms/:slug" element={<AreaPage L={L} cardP={cardP}/>}/>
-          <Route path="/room/:id" element={<Detail L={L} user={user} reqs={reqs} setReqs={setReqs} sendToMake={sendToMake} toast={toast} requireProfile={requireProfile}/>}/>
+          <Route path="/room/:id" element={<Detail L={L} user={user} reqs={reqs} setReqs={setReqs} sendToMake={sendToMake} showTicket={setTicket} toast={toast} requireProfile={requireProfile}/>}/>
           <Route path="/saved" element={user?<><PageTitle eyebrow="Your shortlist" title="Saved rooms"/><div className="grid">{L.filter(x=>saved.includes(x.id)).map(x=><Card key={x.id} x={x} {...cardP}/>)}</div>{!saved.length&&<div className="empty">No saved rooms yet. Browse rooms and tap the heart to save one.</div>}</>:<Navigate to="/me" replace/>}/>
           <Route path="/post" element={<Post submitForm={submitForm} toast={toast}/>}/>
           <Route path="/landlords" element={<Landlords/>}/>
@@ -308,6 +328,11 @@ export default function App(){
       <button className="btn" onClick={submitIntent}>{authForm.usePass?"Continue with pass":authForm.savePass?"Save pass & continue":"Continue"}</button>
       <p className="modal-note">Prototype: profile details and passes are stored on this device. No account is needed to browse.</p>
     </section></div>}
+    {ticket&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setTicket(null)}}><section className="intent-modal" role="dialog" aria-modal="true" aria-labelledby="ticket-title">
+      <button className="modal-close" aria-label="Close" onClick={()=>setTicket(null)}>×</button><span className="eyebrow">{ticket.duplicate?"Already received":"Request received"}</span><h2 id="ticket-title">Ticket {ticket.id}</h2>
+      <p className="modal-copy">{ticket.duplicate?"Your request has already been received. Our agents will reach you soon.":"Thank you for trusting Houselets. Our agents will reach you soon. We have also emailed this ticket number to you."}</p>
+      <button className="btn" onClick={()=>setTicket(null)}>Done</button>
+    </section></div>}
     <div className={"toast"+(msg?" show":"")} role="status">{msg}</div>
   </>
 }
@@ -317,11 +342,11 @@ function Home({L,reqs,setReqs,submitForm,cardP,requireProfile,navigate}){
   const [budget,setBudget]=useState("");
   const [quickOpen,setQuickOpen]=useState(false);
   const [quickUser,setQuickUser]=useState(null);
-  const [quickForm,setQuickForm]=useState({a:"",b:"",h:""});
+  const [quickForm,setQuickForm]=useState({a:"",b:"",h:"",e:""});
   const submitQuick=async()=>{
-    if(await submitForm("quick_request",{name:quickUser.n,phone:quickUser.p,area:quickForm.a,budget:quickForm.b,honeypot:quickForm.h},"Request sent. We will call you.")){
+    if(await submitForm("quick_request",{name:quickUser.n,phone:quickUser.p,area:quickForm.a,budget:quickForm.b,email:quickForm.e,honeypot:quickForm.h},"Request sent. We will call you.")){
       setReqs([...reqs,{l:"Quick request"+(quickForm.a?": "+quickForm.a:""),d:"Budget "+(quickForm.b||"any"),s:"Sent"}]);
-      setQuickOpen(false);setQuickForm({a:"",b:"",h:""});
+      setQuickOpen(false);setQuickForm({a:"",b:"",h:"",e:""});
     }
   };
   const rec=[...L].sort((a,b)=>a.p-b.p).slice(0,4);
@@ -394,6 +419,7 @@ function Home({L,reqs,setReqs,submitForm,cardP,requireProfile,navigate}){
       <p className="modal-copy">We’ll contact you using the details you provided.</p>
       <Field label="Preferred area" value={quickForm.a} onChange={e=>setQuickForm({...quickForm,a:e.target.value})} placeholder="e.g. Mwembe"/>
       <Field label="Monthly budget (KES)" type="number" min="0" value={quickForm.b} onChange={e=>setQuickForm({...quickForm,b:e.target.value})} placeholder="5000"/>
+      <Field label="Your email (we send your ticket here)" type="email" autoComplete="email" maxLength={120} value={quickForm.e} onChange={e=>setQuickForm({...quickForm,e:e.target.value})} placeholder="you@gmail.com"/>
       <Honey value={quickForm.h} onChange={e=>setQuickForm({...quickForm,h:e.target.value})}/>
       <button className="btn" onClick={submitQuick}>Send quick request</button>
     </section></div>}
@@ -432,11 +458,12 @@ function AreaPage({L,cardP}){
   </>
 }
 
-function Detail({L,user,reqs,setReqs,sendToMake,toast,requireProfile}){
+function Detail({L,user,reqs,setReqs,sendToMake,showTicket,toast,requireProfile}){
   const {id}=useParams();
   const x=L.find(y=>y.id===Number(id));
   const [viewingOpen,setViewingOpen]=useState(false),[requester,setRequester]=useState(user);
   const [date,setDate]=useState(""),[time,setTime]=useState(""),[message,setMessage]=useState("");
+  const [email,setEmail]=useState(()=>{try{return localStorage.getItem("hl-email")||""}catch{return ""}}),[budget,setBudget]=useState("");
   const [honeypot,setHoneypot]=useState(""),[requestError,setRequestError]=useState(""),[viewingSubmitting,setViewingSubmitting]=useState(false);
   const [reportOpen,setReportOpen]=useState(false),[reportForm,setReportForm]=useState({name:user?.n||"",phone:user?.p||"",message:"",honeypot:""});
   const [reportError,setReportError]=useState(""),[reportSubmitting,setReportSubmitting]=useState(false);
@@ -450,14 +477,15 @@ function Detail({L,user,reqs,setReqs,sendToMake,toast,requireProfile}){
     const result=await sendToMake("viewing_request",{
       listingId:x.id,listingTitle:x.n,area:x.a,rent:x.p,
       name:requester?.n,phone:requester?.p,preferredDate:date,preferredTime:time,
-      message,honeypot,
+      message,honeypot,email,budget,
     });
     setViewingSubmitting(false);
     if(!result.ok){setRequestError(result.error);return}
     const when=[date,time].filter(Boolean).join(" ")||"To be arranged";
-    setReqs([...reqs,{l:x.n,d:when,s:"Sent"}]);
+    try{localStorage.setItem("hl-email",email.trim())}catch{}
+    if(!result.duplicate)setReqs([...reqs,{l:x.n,d:when,s:"Sent"}]);
     setViewingOpen(false);
-    toast("Viewing request sent.");
+    if(result.ticket)showTicket({id:result.ticket,duplicate:result.duplicate});else toast("Viewing request sent.");
   };
   const openReport=()=>{
     setReportForm({name:user?.n||"",phone:user?.p||"",message:"",honeypot:""});
@@ -507,6 +535,8 @@ function Detail({L,user,reqs,setReqs,sendToMake,toast,requireProfile}){
     </article>
     {viewingOpen&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setViewingOpen(false)}}><section className="intent-modal" role="dialog" aria-modal="true" aria-labelledby="viewing-title">
       <button className="modal-close" aria-label="Close" onClick={()=>setViewingOpen(false)}>×</button><span className="eyebrow">Viewing request</span><h2 id="viewing-title">{x.n}</h2><p className="modal-copy">We’ll contact {requester?.n} at {requester?.p} to arrange a visit.</p>
+      <Field label="Your email (we send your ticket here)" type="email" autoComplete="email" maxLength={120} value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@gmail.com"/>
+      <Field label="Your monthly budget (KES)" type="number" min="0" value={budget} onChange={e=>setBudget(e.target.value)} placeholder="5000"/>
       <Field label="Preferred viewing date" type="date" value={date} onChange={e=>setDate(e.target.value)}/>
       <Field label="Preferred viewing time" type="time" value={time} onChange={e=>setTime(e.target.value)}/>
       <label>Message (optional)<textarea className="in form-message" rows="3" maxLength={500} value={message} onChange={e=>setMessage(e.target.value)} placeholder="Add any details for the landlord or caretaker."/></label>
