@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from "react";
+import {Link} from "react-router-dom";
 import {REVIEWS,SAMPLE,STATS} from "./homeSectionsData.js";
 import "./home-sections.css";
 
@@ -64,6 +65,80 @@ export function WhyHouselets(){
       <span className="houselets-feature-icon"><FeatureIcon name={feature.icon}/></span>
       <div><h3>{feature.title}</h3><p>{feature.copy}</p></div>
     </article>)}</div>
+  </section>;
+}
+
+export function ProductShowcase({listing}){
+  const photo=listing?.images?.[0]||listing?.img||"/images/hero/hero-bedsitter.jpg";
+  const title=listing?.n||"Student room near campus";
+  const area=listing?.a||"Kisii";
+  const price=Number(listing?.p||0).toLocaleString("en-KE");
+
+  return <section className="home-section product-showcase" aria-labelledby="product-showcase-title">
+    <header className="home-section-heading">
+      <span className="home-section-kicker">MADE FOR BOTH SIDES</span>
+      <h2 id="product-showcase-title">Find a room. Share a room. Start on your phone.</h2>
+      <p>Compare the details that matter as a renter, or send your room to Houselets for review as a property owner.</p>
+    </header>
+    <div className="product-showcase-phones">
+      <article className="product-phone-card" aria-labelledby="owner-phone-title">
+        <div className="product-phone">
+          <div className="product-phone-screen">
+            <div className="product-phone-top">
+              <span>9:41</span><span aria-hidden="true">● 5G ▰</span>
+            </div>
+            <div className="product-phone-brand"><span className="product-phone-mark">H</span><span>Houselets <small>FOR PROPERTY OWNERS</small></span></div>
+            <div className="product-phone-banner owner">
+              <span>LIST YOUR ROOM</span>
+              <h3 id="owner-phone-title">Help the right renter find you.</h3>
+              <p>Share clear details. We’ll review them before publishing.</p>
+            </div>
+            <div className="product-phone-body">
+              <span className="product-phone-label">{listing?.example?"SAMPLE LISTING":"ROOM PREVIEW"}</span>
+              <div className="product-room-preview">
+                <img src={photo} alt={title} loading="lazy" decoding="async"/>
+                <div><strong>{title}</strong><span>{area} · Kisii</span></div>
+              </div>
+              <div className="product-price-row"><span>Monthly rent</span><strong>KES {price}</strong></div>
+              <div className="product-phone-note"><span aria-hidden="true">✓</span> Add deposit, utilities and room details</div>
+              <Link className="product-phone-action" to="/post">Post a room <span aria-hidden="true">→</span></Link>
+              <p className="product-phone-footnote">Houselets checks submissions before they go live.</p>
+            </div>
+          </div>
+        </div>
+        <p className="product-phone-caption"><strong>For property owners</strong><span>Submit a listing for review in a few simple steps.</span></p>
+      </article>
+      <article className="product-phone-card renter" aria-labelledby="renter-phone-title">
+        <div className="product-phone">
+          <div className="product-phone-screen">
+            <div className="product-phone-top">
+              <span>9:41</span><span aria-hidden="true">● 5G ▰</span>
+            </div>
+            <div className="product-phone-brand"><span className="product-phone-mark renter-mark">R</span><span>Houselets <small>ROOMS AROUND KISII</small></span></div>
+            <div className="product-phone-banner renter-banner">
+              <span>YOUR NEXT HOME</span>
+              <h3 id="renter-phone-title">A room that fits your plans.</h3>
+              <p>Browse freely. Check the costs before you visit.</p>
+              <div className="product-filter-pills"><span>{area}</span><span>Under KES 10,000</span></div>
+            </div>
+            <div className="product-phone-body renter-body">
+              <span className="product-phone-label">{listing?.example?"SAMPLE ROOM":"ROOM TO EXPLORE"}</span>
+              <div className="product-room-image"><img src={photo} alt={title} loading="lazy" decoding="async"/></div>
+              <div className="product-room-heading"><div><strong>{title}</strong><span>⌖ {area}</span></div><span className="product-save-mark" aria-hidden="true">♡</span></div>
+              <div className="product-price-row"><span>per month</span><strong>KES {price}</strong></div>
+              <div className="product-phone-note"><span aria-hidden="true">✓</span> Rent and deposit shown up front</div>
+              <Link className="product-phone-action" to={listing?.id?`/room/${listing.id}`:"/explore"}>View room <span aria-hidden="true">→</span></Link>
+              <p className="product-phone-footnote">Confirm availability and terms before making a decision.</p>
+            </div>
+          </div>
+        </div>
+        <p className="product-phone-caption"><strong>For renters</strong><span>Compare photos, area and upfront costs before requesting a viewing.</span></p>
+      </article>
+    </div>
+    <div className="product-showcase-actions">
+      <Link to="/explore">Explore rooms <span aria-hidden="true">→</span></Link>
+      <Link to="/post">List a room <span aria-hidden="true">→</span></Link>
+    </div>
   </section>;
 }
 

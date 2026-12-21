@@ -6,6 +6,12 @@ Set `VITE_WEBHOOK_URL` (Make webhook), `VITE_WEBHOOK_SECRET`, `VITE_SHEET_CSV_UR
 Accounts here are a device-only demo. Replace with Supabase auth for real login.
 PWA: manifest and service worker are in public/. Replace the sample Kisii listings in src/data.js or use the Google Sheet.
 
+### Listing freshness and move-in costs
+
+The Google Sheet should include `move_in_fees` and `availability_checked_at` columns; see `listings-template.csv`. Put a numeric amount such as `KES 1,000` or `0` in `move_in_fees`. Use an ISO date (`YYYY-MM-DD`) or timestamp for `availability_checked_at`, and update it only after someone has checked with the landlord or caretaker. Houselets labels checks from the last 7 days as recently confirmed, older checks with their date, and missing/invalid dates as unconfirmed. This is separate from the property verification date.
+
+Listing cards and room pages show a known upfront estimate from first-month rent plus a fixed listed deposit and any numeric one-time fees. If the deposit is missing or not a fixed amount, no total is shown. Unlisted or non-numeric fees are called out so the estimate is not mistaken for a guaranteed final amount.
+
 ## Make.com viewing requests and listing reports
 
 The room page sends `viewing_request` and `listing_report` events to the URL in `VITE_WEBHOOK_URL`. Both forms validate the name and Kenyan phone number, strip HTML from text, limit messages to 500 characters, include a honeypot, and block successful repeat submissions for 30 seconds. A missing URL or secret is demo/configuration mode: nothing is sent or saved as a sent viewing request.

@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import {Link,NavLink,Navigate,Route,Routes,useLocation,useNavigate,useParams,useSearchParams} from "react-router-dom";
 import {AREAS,LISTINGS} from "./data.js";
-import {ClientReviews,CommonQuestions,WhyHouselets} from "./HomeSections.jsx";
+import {ClientReviews,CommonQuestions,ProductShowcase,WhyHouselets} from "./HomeSections.jsx";
 
 const WEBHOOK_URL=import.meta.env.VITE_WEBHOOK_URL||"";
 const WEBHOOK_SECRET=import.meta.env.VITE_WEBHOOK_SECRET||"";
@@ -10,6 +10,21 @@ const MAKE_COOLDOWN_KEY="hl-make-last-success";
 const MAKE_COOLDOWN_MS=30_000;
 let lastMakeSuccessAt=0;
 const kes=n=>"KES "+Number(n||0).toLocaleString("en-KE");
+const PROPERTY_TYPES=[
+  {id:"bedsitter",label:"Bedsitters",pattern:/\bbed[\s-]?sitter\b/},
+  {id:"single-room",label:"Single rooms",pattern:/\bsingle\s+rooms?\b/},
+  {id:"double-room",label:"Double rooms",pattern:/\bdouble\s+rooms?\b/},
+  {id:"hotel-room",label:"Hotel rooms",pattern:/\bhotel\s+rooms?\b/},
+  {id:"studio",label:"Studios",pattern:/\bstudios?\b/},
+  {id:"one-bedroom",label:"1-bedroom",pattern:/\b(?:1|one)[\s-]?(?:bedroom|bed)\b/},
+  {id:"apartment",label:"Apartments",pattern:/\b(?:apartments?|flats?)\b/},
+  {id:"house",label:"Houses",pattern:/\bhouses?\b/},
+  {id:"other",label:"Other rooms",pattern:/\brooms?\b/},
+];
+const getPropertyType=listing=>{
+  const text=`${listing.type||""} ${listing.n||""}`.toLowerCase().replace(/[_-]/g," ");
+  return PROPERTY_TYPES.find(type=>type.pattern.test(text))?.id||"other";
+};
 const HERO_PHOTOS=[
   {src:"/images/hero/hero-bedsitter.jpg",alt:"Bedsitter with a bed, kitchenette and window",kind:"listing"},
   {src:"/images/hero/hero-platform.jpg",alt:"Houselets home search shown on a laptop and smartphone",tag:"HOUSELETS ON WEB & MOBILE",title:"Browse homes from any device",note:"Open the site on your phone or computer to get started."},
@@ -23,6 +38,41 @@ const readApplied=()=>{try{return JSON.parse(localStorage.getItem(APPLY_KEY))||{
 const saveApplied=(phone,ticket)=>{try{const m=readApplied();m[phone]=ticket;localStorage.setItem(APPLY_KEY,JSON.stringify(m))}catch{}};
 const isEmail=v=>/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
 const stripHtml=value=>String(value??"").replace(/<[^>]*>/g,"").trim();
+const parseKesAmount=value=>{
+  if(typeof value==="number")return Number.isFinite(value)&&value>=0?value:null;
+  const match=String(value??"").trim().match(/^(?:KES\s*)?([\d,]+(?:\.\d{1,2})?)$/i);
+  if(!match)return null;
+  const amount=Number(match[1].replace(/,/g,""));
+  return Number.isFinite(amount)&&amount>=0?amount:null;
+};
+const listedCost=value=>{
+  if(value===null||value===undefined||String(value).trim()==="")return "";
+  const amount=parseKesAmount(value);
+  return amount===null?String(value):kes(amount);
+};
+const availabilityLabel=listing=>{
+  if(listing.example)return "Availability not confirmed";
+  const checkedAt=listing.availabilityCheckedAt;
+  if(!checkedAt)return "Availability not recently confirmed";
+  const checkedDate=new Date(checkedAt);
+  if(Number.isNaN(checkedDate.getTime())||checkedDate.getTime()>Date.now())return "Availability check date needs review";
+  const dateLabel=checkedDate.toLocaleDateString("en-KE",{day:"numeric",month:"short",year:"numeric"});
+  return Date.now()-checkedDate.getTime()<=7*24*60*60*1000
+    ?`Availability confirmed ${dateLabel}`
+    :`Last availability check ${dateLabel}`;
+};
+const upfrontCosts=listing=>{
+  const rent=parseKesAmount(listing.p);
+  const deposit=parseKesAmount(listing.deposit);
+  const fees=parseKesAmount(listing.otherFees);
+  return {
+    rent,
+    deposit,
+    fees,
+    knownTotal:rent!==null&&deposit!==null?rent+deposit+(fees||0):null,
+    feeNotListed:!listing.otherFees||String(listing.otherFees).trim()==="",
+  };
+};
 function formatKenyanPhone(value){
   let digits=stripHtml(value).replace(/\D/g,"");
   if(digits.startsWith("254"))digits=`0${digits.slice(3)}`;
@@ -116,6 +166,14 @@ const localRoomPhoto=path=>{
   const normalized=path.trim().replace(/^\/rooms\//,"/images/rooms/");
   return /^\/images\/rooms\/(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(normalized)?normalized:"";
 };
+const shuffleListingIds=listings=>{
+  const ids=listings.map(listing=>listing.id);
+  for(let i=ids.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [ids[i],ids[j]]=[ids[j],ids[i]];
+  }
+  return ids;
+};
 
 async function hash(s){
   try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("hl"+s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
@@ -138,6 +196,7 @@ function Card({x,saved,toggle}) {
   const isSaved=saved.includes(x.id);
   const badge=x.v?`Verified ${x.v}`:x.example?"Example":"Not verified";
   const photo=x.images?.[0]||x.img;
+  const costs=upfrontCosts(x);
   return <article className="card">
     <Link className="card-link" to={`/room/${x.id}`} aria-label={`View ${x.n}`}>
       <div className="ph">{photo?<img src={photo} alt={x.n} loading="lazy" decoding="async"/>:<span aria-hidden="true">{x.e}</span>}<span className={"badge "+(x.v?"verified":"unverified")}>{badge}</span></div>
@@ -147,6 +206,8 @@ function Card({x,saved,toggle}) {
       <div className="nm">{x.n}</div><div className="lc">⌖ {x.a}</div>
       <div className="pr">{kes(x.p)} <small>/ month</small></div>
       <div className="trust-line">{badge}</div>
+      <div className="availability-line">{availabilityLabel(x)}</div>
+      {costs.knownTotal!==null&&<div className="card-upfront">Rent + deposit: {kes(costs.knownTotal)}</div>}
     </Link>
   </article>
 }
@@ -239,12 +300,13 @@ export default function App(){
         const photos=g(r,"photos").split(";").map(localRoomPhoto).filter(Boolean);
         const photo=localRoomPhoto(g(r,"photo"));
         return {
-        id:+g(r,"id")||i+1,n:g(r,"name"),a:g(r,"area"),p:+g(r,"rent")||0,
+        id:+g(r,"id")||i+1,n:g(r,"name"),a:g(r,"area"),p:+g(r,"rent")||0,type:g(r,"type"),
         deposit:g(r,"deposit")||"",e:g(r,"emoji")||"🏠",
         am:g(r,"amenities").split(";").map(s=>s.trim()).filter(Boolean),
         v:g(r,"verified"),example:false,img:photo||photos[0]||"",images:photos.length?photos:photo?[photo]:[],
         d:g(r,"description"),water:g(r,"water")||"Confirm",power:g(r,"power")||"Confirm",
-        distance:g(r,"distance")||""
+        distance:g(r,"distance")||"",otherFees:g(r,"move_in_fees")||"",
+        availabilityCheckedAt:g(r,"availability_checked_at")||""
       }});
       if(n.length)setL(n);
     }catch{}})
@@ -386,6 +448,7 @@ function Home({L,reqs,setReqs,submitForm,cardP,requireProfile,navigate}){
         </aside>
       </div>
     </section>
+    <ProductShowcase listing={L.find(x=>x.id===1)||L[0]}/>
     <section className="how-section">
       <div className="section-heading"><div><span>Simple and straightforward</span><h2>How Houselets works</h2></div></div>
       <div className="how-grid">
@@ -428,17 +491,42 @@ function Home({L,reqs,setReqs,submitForm,cardP,requireProfile,navigate}){
 
 function Explore({L,cardP}){
   const [params,setParams]=useSearchParams();
-  const [q,setQ]=useState("");
-  const [area,setArea]=useState(params.get("area")||"All");
+  const [q,setQ]=useState(params.get("area")||"");
   const [bud,setBud]=useState(Number(params.get("max"))||20000);
   const [sort,setSort]=useState("0");
-  const areas=["All",...AREAS.map(a=>a.name)];
+  const [randomOrder,setRandomOrder]=useState(()=>shuffleListingIds(L));
+  const selectedType=params.get("type")||"all";
+  const areaSuggestions=[...new Set([...AREAS.map(a=>a.name),"Kisumu Ndogo","Nyamage","Roma","Nyaura"])];
+  useEffect(()=>setRandomOrder(shuffleListingIds(L)),[L]);
+  const typeCounts=PROPERTY_TYPES.map(type=>({
+    ...type,
+    count:L.filter(listing=>getPropertyType(listing)===type.id).length,
+  })).filter(type=>type.count>0);
   const search=q.trim().toLowerCase();
-  const list=L.filter(x=>(area==="All"||x.a===area)&&x.p<=bud&&(x.n+" "+x.a).toLowerCase().includes(search)).sort((a,b)=>sort==="1"?a.p-b.p:sort==="2"?b.p-a.p:0);
+  const matches=L.filter(x=>(selectedType==="all"||getPropertyType(x)===selectedType)&&x.p<=bud&&(x.n+" "+x.a+" "+(x.type||"")).toLowerCase().includes(search));
+  const list=(search?matches:randomOrder.map(id=>L.find(x=>x.id===id)).filter(Boolean).filter(x=>(selectedType==="all"||getPropertyType(x)===selectedType)&&x.p<=bud)).sort((a,b)=>sort==="1"?a.p-b.p:sort==="2"?b.p-a.p:0);
+  const setType=type=>{
+    const next=new URLSearchParams(params);
+    if(type==="all")next.delete("type");else next.set("type",type);
+    setParams(next,{replace:true});
+  };
   return <>
     <PageTitle eyebrow="Find your next room" title="Explore listings"/>
-    <div className="search"><span aria-hidden="true">⌕</span><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search area or room" aria-label="Search listings"/></div>
-    <div className="chips">{areas.map(a=><button key={a} className={"chip"+(a===area?" on":"")} onClick={()=>{setArea(a);const next=new URLSearchParams(params);if(a==="All")next.delete("area");else next.set("area",a);setParams(next,{replace:true})}}>{a}</button>)}</div>
+    <div className="search"><span aria-hidden="true">⌕</span><input value={q} onChange={e=>setQ(e.target.value)} placeholder="Search by area or room" aria-label="Search by area or room" list="room-area-suggestions" autoComplete="off"/><datalist id="room-area-suggestions">{areaSuggestions.map(area=><option key={area} value={area}/>)}</datalist></div>
+    <p className="search-hint">{search?"Matching rooms update as you type.":"Search by area or room, or browse a shuffled selection."}</p>
+    <section className="type-filter" aria-label="Filter by property type">
+      <span className="type-filter-title">Property type</span>
+      <div className="chips type-chips">
+        <button type="button" className={"chip type-chip"+(selectedType==="all"?" on":"")} aria-pressed={selectedType==="all"} onClick={()=>setType("all")}>
+          All types <small>{L.length}</small>
+        </button>
+        {typeCounts.map(type=>(
+          <button key={type.id} type="button" className={"chip type-chip"+(selectedType===type.id?" on":"")} aria-pressed={selectedType===type.id} onClick={()=>setType(type.id)}>
+            {type.label} <small>{type.count}</small>
+          </button>
+        ))}
+      </div>
+    </section>
     <div className="budget"><div className="row"><span>Maximum monthly rent</span><strong>{bud>=20000?"Any":kes(bud)}</strong></div><input type="range" min="3000" max="20000" step="500" value={bud} onChange={e=>setBud(+e.target.value)} aria-label="Maximum monthly rent"/></div>
     <div className="result-row"><span>{list.length} listing{list.length===1?"":"s"}</span><select className="sort" value={sort} onChange={e=>setSort(e.target.value)} aria-label="Sort listings"><option value="0">Recommended</option><option value="1">Lowest rent</option><option value="2">Highest rent</option></select></div>
     <div className="grid">{list.map(x=><Card key={x.id} x={x} {...cardP}/>)}{!list.length&&<div className="empty">No rooms match. Try another area or higher budget.</div>}</div>
@@ -470,7 +558,17 @@ function Detail({L,user,reqs,setReqs,sendToMake,showTicket,toast,requireProfile}
   const [photoIndex,setPhotoIndex]=useState(0);
   if(!x)return <div className="empty">This listing is no longer available.</div>;
   const photos=x.images?.length?x.images:x.img?[x.img]:[];
+  const costs=upfrontCosts(x);
+  const availability=availabilityLabel(x);
   const share=async()=>{if(navigator.share){try{await navigator.share({title:x.n,text:`${x.n} in ${x.a} – ${kes(x.p)} per month`,url:location.href})}catch{}}else{try{await navigator.clipboard.writeText(location.href);toast("Listing link copied")}catch{toast("Copy the address from your browser")}}};
+  const whatsappText=[
+    `${x.n} in ${x.a}`,
+    `Rent: ${kes(x.p)} per month`,
+    costs.knownTotal!==null?`Known upfront (first rent + deposit): ${kes(costs.knownTotal)}`:"",
+    availability,
+    location.href,
+  ].filter(Boolean).join("\n");
+  const whatsappHref=`https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
   const book=async()=>{
     setRequestError("");
     setViewingSubmitting(true);
@@ -517,9 +615,23 @@ function Detail({L,user,reqs,setReqs,sendToMake,showTicket,toast,requireProfile}
         <span className="eyebrow">{x.a}</span><h1>{x.n}</h1>
         <div className="detail-price"><strong>{kes(x.p)}</strong><span>/ month</span></div>
         {x.distance&&<div className="distance">⌖ {x.distance}</div>}
+        <section className="availability-check">
+          <strong>{availability}</strong>
+          <p>Availability is separate from verification. Confirm the room is still available before traveling.</p>
+        </section>
+        <section className="move-in-summary">
+          <h2>Upfront cost estimate</h2>
+          <dl>
+            <div><dt>First month rent</dt><dd>{kes(x.p)}</dd></div>
+            <div><dt>Deposit</dt><dd>{listedCost(x.deposit)||"Confirm with landlord"}</dd></div>
+            <div><dt>Other one-time fees</dt><dd>{listedCost(x.otherFees)||"Not listed"}</dd></div>
+          </dl>
+          {costs.knownTotal!==null
+            ?<p><strong>Known upfront costs: {kes(costs.knownTotal)}</strong><br/>{costs.feeNotListed?"Rent + listed deposit only; ask whether other charges apply.":costs.fees===null?"The listed fee is not a fixed amount and is excluded from this total. Confirm the full amount.":"Based on listed rent, deposit and one-time fees. Confirm all terms before paying."}</p>
+            :<p>A total is not shown because the deposit is not listed as a fixed amount. Confirm all move-in costs before paying.</p>}
+        </section>
         {x.d&&<p className="detail-copy">{x.d}</p>}
         <div className="facts">
-          <div><span>Deposit</span><strong>{typeof x.deposit==="string"&&x.deposit?x.deposit:kes(x.deposit||x.p)}</strong></div>
           <div><span>Water</span><strong>{x.water||"Confirm"}</strong></div>
           <div><span>Power</span><strong>{x.power||"Confirm"}</strong></div>
         </div>
@@ -530,7 +642,7 @@ function Detail({L,user,reqs,setReqs,sendToMake,showTicket,toast,requireProfile}
         </section>
         <section className="safety"><h2>Before you pay</h2><ul><li>View the room in person</li><li>Confirm the rent, deposit and utility terms</li><li>Verify ownership or agent authority</li><li>Pay only through a documented arrangement</li><li>Keep a receipt</li></ul></section>
         <section className="viewing-form"><h2>Interested in this room?</h2><p>Request a viewing and we’ll follow up on your preferred date.</p><button className="btn" onClick={()=>requireProfile(profile=>{setRequester(profile);setViewingOpen(true)},"Request a viewing")}>Request viewing</button></section>
-        <div className="detail-actions"><button className="btn alt" onClick={share}>Share listing</button><button className="btn alt" onClick={openReport}>Report listing</button></div>
+        <div className="detail-actions"><button className="btn alt" onClick={share}>Share listing</button><a className="btn alt whatsapp-share" href={whatsappHref} target="_blank" rel="noopener noreferrer">Share on WhatsApp</a><button className="btn alt" onClick={openReport}>Report listing</button></div>
       </div>
     </article>
     {viewingOpen&&<div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setViewingOpen(false)}}><section className="intent-modal" role="dialog" aria-modal="true" aria-labelledby="viewing-title">
