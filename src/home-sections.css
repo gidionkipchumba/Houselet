@@ -1,12 +1,12 @@
 .home-section{
-  --hs-navy:#0B1F4D;
-  --hs-gold:#E5B96A;
-  --hs-bg:#FBF8F1;
-  --hs-card:#FFFFFF;
-  --hs-border:#E9E1CF;
-  --hs-text:#18233A;
-  --hs-muted:#5E6879;
-  --hs-star:#946314;
+  --hs-navy:var(--navy,#0B1F4D);
+  --hs-gold:var(--gold,#E5B96A);
+  --hs-bg:var(--soft,#FBF8F1);
+  --hs-card:var(--card,#FFFFFF);
+  --hs-border:var(--line,#E9E1CF);
+  --hs-text:var(--text,#18233A);
+  --hs-muted:var(--muted,#5E6879);
+  --hs-star:var(--gold,#946314);
   --hs-star-empty:#657080;
   margin:22px 0;
   padding:20px 14px;
@@ -96,28 +96,47 @@
 .faq-answer p{margin:12px 0 0;color:var(--hs-muted);font-size:13px;line-height:1.65}
 
 :root[data-theme="dark"] .home-section{
-  --hs-navy:#E7EDFF;
-  --hs-bg:#0A1226;
-  --hs-card:#121C36;
-  --hs-border:#293550;
-  --hs-text:#F1F4FC;
-  --hs-muted:#B7C1D5;
-  --hs-star:#E5B96A;
-  --hs-star-empty:#8995AB;
+  --hs-navy:var(--navy);
+  --hs-bg:var(--soft);
+  --hs-card:var(--card);
+  --hs-border:var(--line);
+  --hs-text:var(--text);
+  --hs-muted:var(--muted);
+  --hs-star:var(--gold);
+  --hs-star-empty:#89938C;
 }
 @media(prefers-color-scheme:dark){
   :root:not([data-theme="light"]) .home-section{
-    --hs-navy:#E7EDFF;
-    --hs-bg:#0A1226;
-    --hs-card:#121C36;
-    --hs-border:#293550;
-    --hs-text:#F1F4FC;
-    --hs-muted:#B7C1D5;
-    --hs-star:#E5B96A;
-    --hs-star-empty:#8995AB;
+    --hs-navy:var(--navy);
+    --hs-bg:var(--soft);
+    --hs-card:var(--card);
+    --hs-border:var(--line);
+    --hs-text:var(--text);
+    --hs-muted:var(--muted);
+    --hs-star:var(--gold);
+    --hs-star-empty:#89938C;
   }
 }
 @media(prefers-reduced-motion:reduce){
   .review-track{scroll-behavior:auto}
   .faq-question:after{transition:none}
+}
+
+.home-section{
+  border-radius:22px;
+  box-shadow:0 10px 28px rgba(34,54,39,.045);
+}
+.home-section-heading h2{letter-spacing:-.035em;text-wrap:balance}
+.houselets-stat,.houselets-feature,.review-card,.faq-item,.review-form,.no-reviews{
+  border-radius:18px;
+}
+.houselets-stat,.houselets-feature,.review-card,.faq-item{
+  box-shadow:0 5px 16px rgba(34,54,39,.045);
+}
+.houselets-feature h3,.review-form-heading h3{letter-spacing:-.02em}
+.review-track{scrollbar-width:thin}
+.faq-question{transition:background-color .18s ease}
+.faq-question:hover{background:color-mix(in srgb,var(--hs-gold) 12%,transparent)}
+@media(prefers-reduced-motion:reduce){
+  .faq-question{transition:none}
 }
